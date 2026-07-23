@@ -1,163 +1,122 @@
-local Keys = {
-	["ESC"] = 322, ["F1"] = 288, ["F2"] = 289, ["F3"] = 170, ["F5"] = 166, ["F6"] = 167, ["F7"] = 168, ["F8"] = 169, ["F9"] = 56, ["F10"] = 57,
-	["~"] = 243, ["1"] = 157, ["2"] = 158, ["3"] = 160, ["4"] = 164, ["5"] = 165, ["6"] = 159, ["7"] = 161, ["8"] = 162, ["9"] = 163, ["-"] = 84, ["="] = 83, ["BACKSPACE"] = 177,
-	["TAB"] = 37, ["Q"] = 44, ["W"] = 32, ["E"] = 38, ["R"] = 45, ["T"] = 245, ["Y"] = 246, ["U"] = 303, ["P"] = 199, ["["] = 39, ["]"] = 40, ["ENTER"] = 18,
-	["CAPS"] = 137, ["A"] = 34, ["S"] = 8, ["D"] = 9, ["F"] = 23, ["G"] = 47, ["H"] = 74, ["K"] = 311, ["L"] = 182,
-	["LEFTSHIFT"] = 21, ["Z"] = 20, ["X"] = 73, ["C"] = 26, ["V"] = 0, ["B"] = 29, ["N"] = 249, ["M"] = 244, [","] = 82, ["."] = 81,
-	["LEFTCTRL"] = 36, ["LEFTALT"] = 19, ["SPACE"] = 22, ["RIGHTCTRL"] = 70,
-	["HOME"] = 213, ["PAGEUP"] = 10, ["PAGEDOWN"] = 11, ["DELETE"] = 178,
-	["LEFT"] = 174, ["RIGHT"] = 175, ["TOP"] = 27, ["DOWN"] = 173,
-	["NENTER"] = 201, ["N4"] = 108, ["N5"] = 60, ["N6"] = 107, ["N+"] = 96, ["N-"] = 97, ["N7"] = 117, ["N8"] = 61, ["N9"] = 118
-}
+-- nblbnk_thief - Client logic: robbing the nearest player
+--
+-- Copyright (C) the esx_thief contributors (see README)
+-- Copyright (C) 2026 NebelRebell (github.com/NebelRebell)
+-- Licensed under the GNU GPL v3 or later, see LICENSE.
+--
+-- The client only opens menus and forwards the player's choice. The server
+-- decides whether a robbery is allowed and performs every transfer; see
+-- server/main.lua.
 
-ESX = nil
+--- Returns the nearest other player and the distance to them.
+-- @return number|nil serverId, number distance
+local function getClosestPlayer(maxDistance)
+  local ped = PlayerPedId()
+  local coords = GetEntityCoords(ped)
+  local closest, closestDistance = nil, maxDistance
 
-Citizen.CreateThread(function()
-	while ESX == nil do
-		TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)
-		Citizen.Wait(0)
-	end
+  for _, playerId in ipairs(GetActivePlayers()) do
+    local otherPed = GetPlayerPed(playerId)
+
+    if otherPed ~= ped and DoesEntityExist(otherPed) then
+      local distance = #(coords - GetEntityCoords(otherPed))
+
+      if distance < closestDistance then
+        closest = GetPlayerServerId(playerId)
+        closestDistance = distance
+      end
+    end
+  end
+
+  return closest, closestDistance
+end
+
+--- Builds and shows the steal menu from the data the server returned.
+local function showStealMenu(target, data)
+  local options = {}
+
+  if Config.EnableCash and data.cash and data.cash > 0 then
+    options[#options + 1] = {
+      label = ('[%s] $%s'):format(Thief.L('cash'), Thief.GroupDigits(data.cash)),
+      onSelect = function()
+        TriggerServerEvent('nblbnk_thief:steal', target, 'cash', nil, data.cash)
+      end,
+    }
+  end
+
+  if Config.EnableBlackMoney and data.blackMoney and data.blackMoney > 0 then
+    options[#options + 1] = {
+      label = ('[%s] $%s'):format(Thief.L('black_money'), Thief.GroupDigits(data.blackMoney)),
+      onSelect = function()
+        TriggerServerEvent('nblbnk_thief:steal', target, 'black_money', nil, data.blackMoney)
+      end,
+    }
+  end
+
+  if Config.EnableInventory and data.inventory then
+    for _, item in ipairs(data.inventory) do
+      options[#options + 1] = {
+        label = ('%s x%d'):format(item.label, item.count),
+        onSelect = function()
+          -- Ask how many to take, capped at what the victim actually has.
+          Thief.AskAmount(Thief.L('amount'), item.count, function(quantity)
+            if not quantity then return end
+            TriggerServerEvent('nblbnk_thief:steal', target, 'item', item.name, quantity)
+          end)
+        end,
+      }
+    end
+  end
+
+  if #options == 0 then
+    return
+  end
+
+  Thief.OpenMenu('nblbnk_thief_steal', Thief.L('target_inventory'), options)
+end
+
+-- The server sends this only after it has verified the robbery is allowed.
+RegisterNetEvent('nblbnk_thief:openStealMenu', function(target, data)
+  showStealMenu(target, data)
 end)
 
-function IsAbleToSteal(targetSID, err)
-	ESX.TriggerServerCallback('esx_thief:getValue', function(result)
-		local result = result
-		if result.value then
-			err(false)
-		else
-			err(_U('no_hands_up'))
-		end
-	end, targetSID)
+-- Start a robbery: ask the server for the nearest player's belongings. The
+-- server re-checks distance, hands-up and weapon before answering.
+local function startRobbery()
+  local target, distance = getClosestPlayer(20.0)
+
+  if not target then
+    Thief.Notify('no_players_nearby', 'error')
+    return
+  end
+
+  if distance > Config.Rob.maxDistance then
+    Thief.Notify('too_far', 'error')
+    return
+  end
+
+  TriggerServerEvent('nblbnk_thief:requestData', target)
 end
 
-function OpenStealMenu(target, target_id)
-	ESX.UI.Menu.CloseAll()
+RegisterCommand('robplayer', function()
+  local ped = PlayerPedId()
 
-	ESX.TriggerServerCallback('esx_thief:getOtherPlayerData', function(data)
-		local elements = {}
+  if IsEntityDead(ped) or not IsPedOnFoot(ped) then
+    return
+  end
 
-		if Config.EnableCash then
-			table.insert(elements, {
-				label = (('[%s] $%s'):format(_U('cash'), ESX.Math.GroupDigits(data.money))),
-				value = 'money',
-				type = 'item_money',
-				amount = data.money
-			})
-		end
+  if Config.Rob.requireWeapon and not IsPedArmed(ped, 7) then
+    Thief.Notify('need_weapon', 'error')
+    return
+  end
 
-		if Config.EnableBlackMoney then
-			local blackMoney = 0
+  startRobbery()
+end, false)
 
-			for i=1, #data.accounts, 1 do
-				if data.accounts[i].name == 'black_money' then
-					blackMoney = data.accounts[i].money
-					break
-				end
-			end
+CreateThread(function()
+  if not Thief.WaitUntilReady() then
+    return
+  end
 
-			table.insert(elements, {
-				label = (('[%s] $%s'):format(_U('black_money'), ESX.Math.GroupDigits(blackMoney))),
-				value = 'black_money',
-				type = 'item_account',
-				amount = blackMoney
-			})
-		end
-
-		if Config.EnableInventory then
-			table.insert(elements, {label = '--- ' .. _U('inventory') .. ' ---', value = nil})
-
-			for i=1, #data.inventory, 1 do
-				if data.inventory[i].count > 0 then
-					table.insert(elements, {
-						label = data.inventory[i].label .. ' x' .. data.inventory[i].count,
-						value = data.inventory[i].name,
-						type  = 'item_standard',
-						amount = data.inventory[i].count,
-					})
-				end
-			end
-		end
-
-		ESX.UI.Menu.Open('default', GetCurrentResourceName(), 'steal_inventory', {
-			title  = _U('target_inventory'),
-			elements = elements,
-			align = 'top-left'
-		}, function(data, menu)
-
-			if data.current.value ~= nil then
-
-				local itemType = data.current.type
-				local itemName = data.current.value
-				local amount   = data.current.amount
-				local elements = {}
-				table.insert(elements, {label = _U('steal'), action = 'steal', itemType, itemName, amount})
-				table.insert(elements, {label = _U('return'), action = 'return'})
-
-				ESX.UI.Menu.Open('default', GetCurrentResourceName(), 'steal_inventory_item', {
-					title = _U('action_choice'),
-					align = 'top-left',
-					elements = elements
-				}, function(data2, menu2)
-					if data2.current.action == 'steal' then
-
-						if itemType == 'item_standard' then
-							ESX.UI.Menu.Open('dialog', GetCurrentResourceName(), 'steal_inventory_item_standard', {
-								title = _U('amount')
-							}, function(data3, menu3)
-								local quantity = tonumber(data3.value)
-								TriggerServerEvent('esx_thief:stealPlayerItem', GetPlayerServerId(target), itemType, itemName, quantity)
-								OpenStealMenu(target)
-							
-								menu3.close()
-								menu2.close()
-							end, function(data3, menu3)
-								menu3.close()
-							end)
-						else
-							TriggerServerEvent('esx_thief:stealPlayerItem', GetPlayerServerId(target), itemType, itemName, amount)
-							OpenStealMenu(target)
-						end
-
-					elseif data2.current.action == 'return' then
-						ESX.UI.Menu.CloseAll()
-						OpenStealMenu(target)
-					end
-
-				end, function(data2, menu2)
-					menu2.close()
-				end)
-			end
-
-		end, function(data, menu)
-			menu.close()
-		end)
-	end, GetPlayerServerId(target))
-end
-
-Citizen.CreateThread(function()
-	while true do
-		Citizen.Wait(0)
-
-		local ped = PlayerPedId()
-
-		if IsControlJustPressed(0, Keys['G']) and IsPedArmed(ped, 7) and not IsEntityDead(ped) and IsPedOnFoot(ped) then
-			local target, distance = ESX.Game.GetClosestPlayer()
-
-			if target ~= -1 and distance ~= -1 and distance <= 2.0 then
-				local target_id = GetPlayerServerId(target)
-				
-				IsAbleToSteal(target_id, function(err)
-					if(not err)then
-						OpenStealMenu(target, target_id)
-					else
-						ESX.ShowNotification(err)
-					end
-				end)
-			elseif distance < 20 and distance > 2.0 then
-				ESX.ShowNotification(_U('too_far'))
-			else
-				ESX.ShowNotification(_U('no_players_nearby'))
-			end
-		end
-	end
+  RegisterKeyMapping('robplayer', Thief.L('key_rob'), 'keyboard', Config.RobKey)
 end)

@@ -1,3 +1,11 @@
+-- nblbnk_thief - German locale
+--
+-- Contributed to the original esx_thief and kept; a few keys were added
+-- for the reworked flow. Missing keys fall back to locales/en.lua.
+-- Licensed under the GNU GPL v3 or later, see LICENSE.
+
+Locales = Locales or {}
+
 Locales['de'] = {
    ['no_hands_up'] = 'Das Ziel hat die Hände nicht oben!',
    ['cash'] = 'Bargeld',
@@ -16,4 +24,9 @@ Locales['de'] = {
    ['from_your_target'] = 'vom Ziel',
    ['someone_stole'] = 'Jemand hat gestohlen',
    ['invalid_quantity'] = 'Ungültige Menge',
+   ['of_black_money'] = 'Schwarzgeld',
+   ['imp_invalid_amount'] = 'Ungueltiger Betrag.',
+   ['need_weapon'] = 'Du musst eine Waffe in der Hand halten.',
+   ['key_handsup'] = 'Haende heben oder senken',
+   ['key_rob'] = 'Naechsten Spieler ausrauben',
 }
