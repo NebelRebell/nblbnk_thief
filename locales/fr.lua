@@ -1,3 +1,11 @@
+-- nblbnk_thief - French locale
+--
+-- Contributed to the original esx_thief and kept; a few keys were added
+-- for the reworked flow. Missing keys fall back to locales/en.lua.
+-- Licensed under the GNU GPL v3 or later, see LICENSE.
+
+Locales = Locales or {}
+
 Locales['fr'] = {
   ['no_hands_up']         = 'La cible n\'a pas les mains en l\'air !',
   ['cash']                = 'Cash',
@@ -16,4 +24,9 @@ Locales['fr'] = {
   ['from_your_target']    = 'à votre cible',
   ['someone_stole']       = 'Un individu vous a volé',
   ['invalid_quantity']    = 'Quantité invalide',
+   ['of_black_money'] = "d'argent sale",
+   ['imp_invalid_amount'] = 'Montant invalide.',
+   ['need_weapon'] = 'Vous devez tenir une arme.',
+   ['key_handsup'] = 'Lever ou baisser les mains',
+   ['key_rob'] = 'Voler le joueur le plus proche',
 }
